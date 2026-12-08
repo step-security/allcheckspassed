@@ -1,0 +1,12 @@
+{
+  "$comment": "Managed automatically when syncing with upstream. Do not edit by hand.",
+  "schema_version": 1,
+  "onboarding_type": "copied",
+  "action_type": "node",
+  "upstream": {
+    "repository": "wechuli/allcheckspassed",
+    "synced_tag": "v2.3.0",
+    "synced_commit": "1d00cf0c34c4b0805db8866d8913f22e7125301e",
+    "archived": false
+  }
+}
