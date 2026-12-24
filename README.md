@@ -4,6 +4,15 @@
 
 This action will check that all checks have passed on a given pull request.
 
+## V2
+
+### What's Changed
+
+- Upgrade to Node24 runtime
+- On GitHub.com, the action can identify its own check via the `job.check_run_id` context and does not require `contents: read`.
+- On GitHub Enterprise Server (GHES), `job.check_run_id` may not be available depending on server version. In that case, the action falls back to reading the workflow file and requires `contents: read`.
+- Support for [commit statuses](https://docs.github.com/en/rest/commits/statuses?apiVersion=2022-11-28#about-commit-statuses) is implemented in V2 and is disabled by default for backwards compatibility. Enable it with `include_status_commits: true`.
+
 ## Basic usage
 
 The action works well with the `pull_request` or `pull_request_target` events. You can use it to confirm that all checks (and optionally commit statuses) that run on a pull request passed.
@@ -12,20 +21,24 @@ The action works well with the `pull_request` or `pull_request_target` events. Y
 name: All checks pass
 on:
   pull_request:
-    types: [ opened, synchronize, reopened, ready_for_review ]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 jobs:
   allchecks:
     runs-on: ubuntu-latest
     permissions:
       checks: read
-      contents: read
     steps:
       - uses: step-security/allcheckspassed@v2
 ```
 
 With this default configuration, the action will fail if any of the checks on the pull request have failed or if
 any of the checks are still in progress, pending or queued when the workflow is complete.
+
+The action also created a checks summary with details of each check that was evaluated and their status:
+
+<img width="1542" height="480" alt="allcheckspassed2" src="https://github.com/user-attachments/assets/0f68894c-f590-43ee-93dd-5f6d9ea0f539" />
+
 
 ## How it works
 
@@ -36,7 +49,7 @@ It will create a job summary of each check along with the details.
 
 ## Permissions
 
-The workflow job must be granted read access to `checks` and `contents` for it to work:
+Minimum required permissions on GitHub.com:
 
 ```yaml
 jobs:
@@ -44,10 +57,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       checks: read
-      contents: read
 ```
 
-If you additionally want the action to check for commit statues on top of checks, you'll need to add the `statuses` permission:
+If you run on GHES and `job.check_run_id` is unavailable, add `contents: read` so the action can fall back to reading the workflow file and extract its own check name.
+
+If you additionally want the action to check commit statuses on top of checks, add `statuses: read`:
 
 ```yaml
 jobs:
@@ -55,8 +69,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       checks: read
-      contents: read
       statuses: read
+```
+
+If you enable the `ignore_superseded_runs` option (see [Ignore superseded workflow runs](#ignore-superseded-workflow-runs) below), the action additionally calls the GitHub Actions Runs API, which requires the `actions: read` permission:
+
+```yaml
+jobs:
+  allchecks:
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      actions: read
 ```
 
 ## Examples
@@ -67,10 +91,10 @@ You can exclude certain checks from causing a failure by using the `checks_exclu
 separated string of values:
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          checks_exclude: 'CodeQL,lint,cosmetic'
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      checks_exclude: "CodeQL,lint,cosmetic"
 ```
 
 You might want to do this to allow certain checks to fail, such as a code quality check, but still require that all
@@ -80,10 +104,10 @@ The `checks_exclude` and `checks_include` inputs support Regular Expressions. Fo
 checks have the word `lint` somewhere in the string, you don't have to list them all out, you can use the following:
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          checks_exclude: '.*lint.*'
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      checks_exclude: ".*lint.*"
 ```
 
 ### Include only certain checks
@@ -93,10 +117,10 @@ for this action, but it is possible. If you want the check to always be included
 repository rulesets or branch protection rules. You can't provide both the `checks_include` and `checks_exclude`inputs.
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          checks_include: 'CodeQL'
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      checks_include: "CodeQL"
 ```
 
 ### What should be considered as passing
@@ -120,10 +144,10 @@ If you define one or more checks in the `checks_include` input, the action will 
 are missing. You can choose instead to fail the action if any of the checks are missing:
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          fail_on_missing_checks: true
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      fail_on_missing_checks: true
 ```
 
 ### Time
@@ -133,13 +157,12 @@ retries) with a delay
 between each poll of 1 minute (default). You can change these values to your liking:
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          delay: '5'
-          retries: '3'
-          polling_interval: '3'
-
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      delay: "5"
+      retries: "3"
+      polling_interval: "3"
 ```
 
 When the step with the action runs, it will wait for 5 minutes before polling the API for the first time. It will then
@@ -148,11 +171,10 @@ poll the API 3 times with a delay of 3 minutes between each poll.
 You also don't have to poll, you can just run the action once and get the result.
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          poll: false
-
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      poll: false
 ```
 
 ### Fail Fast
@@ -165,11 +187,10 @@ used to cause this action to report a failure status as soon as one other check 
 for all checks to complete before reporting a failure, you can set the fail_fast flag to false.
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          fail_fast: false
-
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      fail_fast: false
 ```
 
 ### Verbose logging
@@ -179,35 +200,67 @@ logs will indicate which specific checks are being waited on in each polling ite
 what checks are matched by `checks_include` or `checks_exclude`.
 
 ```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          verbose: true
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      verbose: true
 ```
 
 ### Job summary
 
-By default, the action will create a job summary with the details of each check that was evaluated and their status. You can disable the job summary by setting  the `show_job_summary` input to false. This will prevent the action from creating a job summary at the end of the workflow run.
+By default, the action will create a job summary with the details of each check that was evaluated and their status. You can disable the job summary by setting the `show_job_summary` input to false. This will prevent the action from creating a job summary at the end of the workflow run.
 
 ```yaml
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      show_job_summary: false
+```
+
+### Commit statuses
+
+You can choose to include commit statuses in addition to checks for evaluation. By default, this is disabled. If your CI/CD is only running on GitHub Actions and you are not explicitly calling the commit status API, you can keep the default. If you have an external integration (such as Jenkins) reporting commit statuses instead of checks, set `include_status_commits` to `true`.
+
+```yaml
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      include_status_commits: true
+```
+
+Checks and commit statuses use different APIs and there are important nuances to be aware of. More on this is documented at [./docs/adrs/commit_status.md](./docs/adrs/commit_status.md)
+
+### Ignore superseded workflow runs
+
+By default, the action evaluates every check run that the Checks API returns for the commit and deduplicates by `(check name, app id)`. This means that if a GitHub Actions workflow is re-run on the same commit, stale check runs from the older run may still be evaluated when their names do not exactly match the new run (for example, matrix jobs in a cancelled run whose templates were never expanded). See [#104](https://github.com/wechuli/allcheckspassed/issues/104) for a real-world example.
+
+You can opt in to filtering check runs down to the latest GitHub Actions run per workflow on the commit by setting `ignore_superseded_runs` to `true`:
+
+```yaml
+steps:
+  - uses: step-security/allcheckspassed@v2
+    with:
+      ignore_superseded_runs: true
+```
+
+When this is enabled, the action calls `GET /repos/:owner/:repo/actions/runs?head_sha=<sha>` in addition to the Checks API, so the workflow must grant the **`actions: read`** permission:
+
+```yaml
+jobs:
+  allchecks:
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      actions: read
     steps:
       - uses: step-security/allcheckspassed@v2
         with:
-          show_job_summary: false
+          ignore_superseded_runs: true
 ```
 
-### Status Commits
+If you run this mode on GHES and `job.check_run_id` is unavailable, add `contents: read` as well.
 
-You can choose to include commit statuses in addition to checks for evaluation. By default, this is disabled. If your CI/CD is only ever running on GitHub Actions and you are not explicitly calling the commit status API, then that option can be left to default to false as is. If you have an external integration (such as Jenkins) that is reporting commit statuses instead of checks, you can set the `include_commit_statuses` option to `true` so that those are evaluated as well. 
-
-```yaml
-    steps:
-      - uses: step-security/allcheckspassed@v2
-        with:
-          include_commit_statuses: true
-```
-Checks and status commits use a different API and there are some nuances to be aware of. More on this is documented at [./docs/adrs/commit_status.md](./docs/adrs/commit_status.md)
-
+This mode and the default raw-checks mode behave differently in some edge cases (notably around manually-created check runs that live in cancelled check suites). The two modes, what each one does, and guidance on when to use which are documented in [./docs/adrs/evaluation_modes.md](./docs/adrs/evaluation_modes.md).
 
 ## Setup with environments
 
@@ -225,9 +278,9 @@ a long time.
 jobs:
   allchecks:
     runs-on: ubuntu-latest
-    environment: 
-       name: delayenv
-       deployment: false
+    environment:
+      name: delayenv
+      deployment: false
     steps:
       - uses: step-security/allcheckspassed@v2
         with:
@@ -243,6 +296,28 @@ have access to this feature.
 You want to require the check that is created to always pass in your repository rulesets or branch protection rules.
 Where possible prefer to configure repository rulesets
 to branch protection rules as they are more flexible.
+
+## Contributing
+
+Contributions are welcome. For local setup, validation expectations, and release workflow, see [./Contributing.md](./Contributing.md).
+
+## Updating the Action bundle
+
+Changes to `src/` must include the corresponding generated `dist/` changes. Use the project's pinned Node.js version
+and regenerate the bundle with:
+
+```bash
+npm ci
+rm -rf dist/
+npm run build
+npm run package
+git diff -- dist/
+git status --short -- dist/
+git add --all -- dist/
+```
+
+Commit the updated `dist/` files with your source changes. CI rebuilds the Action and verifies that the committed bundle
+is current.
 
 ## Limitations
 

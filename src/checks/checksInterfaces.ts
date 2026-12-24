@@ -1,8 +1,9 @@
-import { IStatus } from "src/statuses/statusesInterfaces";
+import { IStatus } from "../statuses/statusesInterfaces";
 
 export interface ICheck {
   id: number;
   name: string;
+  details_url?: string;
   status: string;
   conclusion: string | null;
   started_at: string;
@@ -25,4 +26,10 @@ export interface ICheckInput {
 export interface IDetermineChecksStatus {
   in_progress: boolean;
   passed: boolean;
+}
+
+export interface IWorkflowRun {
+  id: number;
+  workflow_id: number;
+  check_suite_id: number;
 }
