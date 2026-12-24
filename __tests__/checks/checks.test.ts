@@ -23,6 +23,7 @@ describe("Checks", () => {
 
   // Mock API calls
   let getAllChecksMock: jest.SpyInstance;
+  let getWorkflowRunsForCommitMock: jest.SpyInstance;
   let getAllStatusCommitsMock: jest.SpyInstance;
   let extractOwnCheckNameFromWorkflowMock: jest.SpyInstance;
   let sleepMock: jest.SpyInstance;
@@ -47,6 +48,7 @@ describe("Checks", () => {
     delay: 0,
     checkRunId: undefined,
     includeStatusCommits: false,
+    ignoreSupersededRuns: false,
   };
   const mockChecks: ICheck[] = [
     {
@@ -123,6 +125,10 @@ describe("Checks", () => {
     app: { id: 9999, slug: "github-actions", name: "GitHub Actions" },
   };
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
 
@@ -131,23 +137,28 @@ describe("Checks", () => {
     warningMock = jest.spyOn(core, "warning").mockImplementation();
     setFailedMock = jest.spyOn(core, "setFailed").mockImplementation();
 
-    // Mock summary functionality
-    const mockWrite = jest.fn().mockResolvedValue(undefined);
-    const mockAddHeading = jest.fn().mockReturnThis();
-    const mockAddTable = jest.fn().mockReturnThis();
-
+    // core.summary returns a singleton Summary instance whose getter is non-configurable
+    // in @actions/core 3.x. Spy directly on the instance's prototype methods instead.
+    const summaryInstance = core.summary as any;
     summaryMock = {
-      write: mockWrite,
-      addHeading: mockAddHeading,
-      addTable: mockAddTable,
+      write: jest
+        .spyOn(summaryInstance, "write")
+        .mockResolvedValue(undefined as any),
+      addHeading: jest
+        .spyOn(summaryInstance, "addHeading")
+        .mockReturnValue(summaryInstance),
+      addTable: jest
+        .spyOn(summaryInstance, "addTable")
+        .mockReturnValue(summaryInstance),
     };
-
-    jest.spyOn(core, "summary", "get").mockReturnValue(summaryMock);
 
     // Mock API functions
     getAllChecksMock = jest
       .spyOn(checksAPI, "getAllChecks")
       .mockResolvedValue(mockChecks);
+    getWorkflowRunsForCommitMock = jest
+      .spyOn(checksAPI, "getWorkflowRunsForCommit")
+      .mockResolvedValue([]);
     getAllStatusCommitsMock = jest
       .spyOn(statusesAPI, "getAllStatusCommits")
       .mockResolvedValue([]);
@@ -167,15 +178,15 @@ describe("Checks", () => {
       expect(checks["checksExclude"]).toBe(defaultProps.checksExclude);
       expect(checks["checksInclude"]).toBe(defaultProps.checksInclude);
       expect(checks["treatSkippedAsPassed"]).toBe(
-        defaultProps.treatSkippedAsPassed
+        defaultProps.treatSkippedAsPassed,
       );
       expect(checks["treatNeutralAsPassed"]).toBe(
-        defaultProps.treatNeutralAsPassed
+        defaultProps.treatNeutralAsPassed,
       );
       expect(checks["failFast"]).toBe(defaultProps.failFast);
       expect(checks["failStep"]).toBe(defaultProps.failStep);
       expect(checks["failOnMissingChecks"]).toBe(
-        defaultProps.failOnMissingChecks
+        defaultProps.failOnMissingChecks,
       );
       expect(checks["poll"]).toBe(defaultProps.poll);
       expect(checks["pollingInterval"]).toBe(defaultProps.pollingInterval);
@@ -183,7 +194,10 @@ describe("Checks", () => {
       expect(checks["verbose"]).toBe(defaultProps.verbose);
       expect(checks["showJobSummary"]).toBe(defaultProps.showJobSummary);
       expect(checks["includeStatusCommits"]).toBe(
-        defaultProps.includeStatusCommits
+        defaultProps.includeStatusCommits,
+      );
+      expect(checks["ignoreSupersededRuns"]).toBe(
+        defaultProps.ignoreSupersededRuns,
       );
     });
   });
@@ -196,7 +210,7 @@ describe("Checks", () => {
       expect(getAllChecksMock).toHaveBeenCalledWith(
         defaultProps.owner,
         defaultProps.repo,
-        defaultProps.commitSHA
+        defaultProps.commitSHA,
       );
       expect(checks["allChecks"]).toEqual(mockChecks);
     });
@@ -206,7 +220,7 @@ describe("Checks", () => {
 
       const checks = new Checks(defaultProps);
       await expect(checks.fetchAllChecks()).rejects.toThrow(
-        "Error getting all checks: API Error"
+        "Error getting all checks: API Error",
       );
     });
 
@@ -259,16 +273,126 @@ describe("Checks", () => {
       expect(getAllChecksMock).toHaveBeenCalledWith(
         defaultProps.owner,
         defaultProps.repo,
-        defaultProps.commitSHA
+        defaultProps.commitSHA,
       );
       expect(getAllStatusCommitsMock).toHaveBeenCalledWith(
         defaultProps.owner,
         defaultProps.repo,
-        defaultProps.commitSHA
+        defaultProps.commitSHA,
       );
 
       // Should have both checks and mapped status commits (only most recent per context/creator)
       expect(checks["allChecks"].length).toBeGreaterThan(mockChecks.length);
+    });
+
+    it("should not call getWorkflowRunsForCommit when ignoreSupersededRuns is false", async () => {
+      const checks = new Checks(defaultProps);
+      await checks.fetchAllChecks();
+
+      expect(getWorkflowRunsForCommitMock).not.toHaveBeenCalled();
+      expect(checks["allChecks"]).toEqual(mockChecks);
+    });
+
+    it("should filter out checks from superseded workflow runs when ignoreSupersededRuns is true", async () => {
+      const supersededCheck: ICheck = {
+        id: 5000,
+        name: "E2E Tests",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.FAILURE,
+        started_at: "2024-05-14T00:00:00Z",
+        completed_at: "2024-05-14T00:10:00Z",
+        check_suite: { id: 900 },
+        app: { id: 1001, slug: "github-actions", name: "GitHub Actions" },
+      };
+      const freshCheck: ICheck = {
+        id: 4999,
+        name: "E2E Tests",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.SUCCESS,
+        started_at: "2024-05-14T00:00:00Z",
+        completed_at: "2024-05-14T00:10:00Z",
+        check_suite: { id: 901 },
+        app: { id: 1001, slug: "github-actions", name: "GitHub Actions" },
+      };
+
+      getAllChecksMock.mockResolvedValueOnce([supersededCheck, freshCheck]);
+      getWorkflowRunsForCommitMock.mockResolvedValueOnce([
+        { id: 100, workflow_id: 50, check_suite_id: 900 },
+        { id: 200, workflow_id: 50, check_suite_id: 901 },
+      ]);
+
+      const checks = new Checks({
+        ...defaultProps,
+        ignoreSupersededRuns: true,
+      });
+      await checks.fetchAllChecks();
+
+      expect(getWorkflowRunsForCommitMock).toHaveBeenCalled();
+      expect(checks["allChecks"]).toHaveLength(1);
+      expect(checks["allChecks"][0].id).toBe(4999);
+      expect(checks["allChecks"][0].conclusion).toBe(checkConclusion.SUCCESS);
+    });
+
+    it("should proceed with all checks when workflow runs API fails", async () => {
+      getWorkflowRunsForCommitMock.mockRejectedValueOnce(
+        new Error("API Error"),
+      );
+
+      const checks = new Checks({
+        ...defaultProps,
+        ignoreSupersededRuns: true,
+      });
+      await checks.fetchAllChecks();
+
+      expect(checks["allChecks"]).toEqual(mockChecks);
+      expect(warningMock).toHaveBeenCalledWith(
+        expect.stringContaining("Could not fetch workflow runs"),
+      );
+    });
+
+    it("should not report false failure when superseded run has FAILURE conclusion (issue #104)", async () => {
+      const supersededFailure: ICheck = {
+        id: 5000,
+        name: "E2E Tests",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.FAILURE,
+        started_at: "2024-05-14T00:00:00Z",
+        completed_at: "2024-05-14T00:10:00Z",
+        check_suite: { id: 900 },
+        app: { id: 1001, slug: "github-actions", name: "GitHub Actions" },
+      };
+      const freshSuccess: ICheck = {
+        id: 4999,
+        name: "E2E Tests",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.SUCCESS,
+        started_at: "2024-05-14T00:00:00Z",
+        completed_at: "2024-05-14T00:10:00Z",
+        check_suite: { id: 901 },
+        app: { id: 1001, slug: "github-actions", name: "GitHub Actions" },
+      };
+
+      getAllChecksMock.mockResolvedValueOnce([supersededFailure, freshSuccess]);
+      getWorkflowRunsForCommitMock.mockResolvedValueOnce([
+        { id: 100, workflow_id: 50, check_suite_id: 900 },
+        { id: 200, workflow_id: 50, check_suite_id: 901 },
+      ]);
+
+      const checks = new Checks({
+        ...defaultProps,
+        ignoreSupersededRuns: true,
+      });
+      await checks.fetchAllChecks();
+      await checks.filterChecks();
+
+      const filteredChecksExcludingOwnCheck = checks["filteredChecks"].filter(
+        (check: ICheck) => check.id !== checks["ownCheck"]?.id,
+      );
+      const result = checks.evaluateChecksStatus(
+        filteredChecksExcludingOwnCheck,
+      );
+
+      expect(result).toEqual({ in_progress: false, passed: true });
     });
 
     it("should filter statuses to most recent per context and creator", async () => {
@@ -307,7 +431,7 @@ describe("Checks", () => {
 
       // Should only include the status with highest ID (1002)
       const statusChecks = checks["allChecks"].filter(
-        (check) => check.commit_status !== undefined
+        (check) => check.commit_status !== undefined,
       );
       expect(statusChecks).toHaveLength(1);
       expect(statusChecks[0].commit_status?.id).toBe(1002);
@@ -326,7 +450,7 @@ describe("Checks", () => {
       await checks.fetchAllChecks();
 
       await expect(checks.filterChecks()).rejects.toThrow(
-        "You cannot define both checks_include and checks_exclude inputs, please use only one of them"
+        "You cannot define both checks_include and checks_exclude inputs, please use only one of them",
       );
     });
 
@@ -381,7 +505,7 @@ describe("Checks", () => {
 
       expect(checks["filteredChecks"]).toHaveLength(5);
       expect(
-        checks["filteredChecks"].some((check) => check.name === "test-check-1")
+        checks["filteredChecks"].some((check) => check.name === "test-check-1"),
       ).toBeFalsy();
     });
 
@@ -400,7 +524,7 @@ describe("Checks", () => {
     it("should warn if own check cannot be determined", async () => {
       // Use different name than what extractOwnCheckNameFromWorkflow returns
       extractOwnCheckNameFromWorkflowMock.mockResolvedValueOnce(
-        "different-check-name"
+        "different-check-name",
       );
 
       const checks = new Checks(defaultProps);
@@ -518,7 +642,7 @@ describe("Checks", () => {
       checks.evaluateChecksStatus([mockChecks[2]]); // IN_PROGRESS check
 
       expect(infoMock).toHaveBeenCalledWith(
-        expect.stringContaining("Waiting for check completion")
+        expect.stringContaining("Waiting for check completion"),
       );
     });
 
@@ -592,7 +716,7 @@ describe("Checks", () => {
       expect(evaluateChecksStatusSpy).toHaveBeenCalledWith(
         expect.not.arrayContaining([
           expect.objectContaining({ id: mockOwnCheck.id }),
-        ])
+        ]),
       );
     });
   });
@@ -670,6 +794,62 @@ describe("Checks", () => {
       expect(summaryMock.addHeading).toHaveBeenCalledWith("Checks Summary");
       expect(summaryMock.addTable).toHaveBeenCalled();
       expect(summaryMock.write).toHaveBeenCalled();
+    });
+
+    it("should render check.id as a link when details_url exists", async () => {
+      const props = {
+        ...defaultProps,
+        showJobSummary: true,
+      };
+
+      const checks = new Checks(props);
+
+      const githubActionsCheckWithJobUrl: ICheck = {
+        id: 100,
+        name: "test-check-actions",
+        details_url:
+          "https://github.com/testOwner/testRepo/actions/runs/123/job/456",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.SUCCESS,
+        started_at: "2022-01-01T00:00:00Z",
+        completed_at: "2022-01-01T00:01:00Z",
+        check_suite: { id: 1010 },
+        app: { id: 1001, slug: "github-actions", name: "GitHub Actions" },
+      };
+
+      const nonGithubActionsCheck: ICheck = {
+        id: 101,
+        name: "test-check-external",
+        details_url: "https://example.com/some-check",
+        status: checkStatus.COMPLETED,
+        conclusion: checkConclusion.SUCCESS,
+        started_at: "2022-01-01T00:00:00Z",
+        completed_at: "2022-01-01T00:01:00Z",
+        check_suite: { id: 1011 },
+        app: { id: 1002, slug: "some-app", name: "Some App" },
+      };
+
+      jest.spyOn(checks, "iterateChecks").mockResolvedValueOnce({
+        checksResult: { in_progress: false, passed: true },
+        missingChecks: [],
+        filteredChecksExcludingOwnCheck: [
+          githubActionsCheckWithJobUrl,
+          nonGithubActionsCheck,
+        ],
+      });
+
+      await checks.run();
+
+      const checksSummaryTable = summaryMock.addTable.mock.calls[0][0];
+
+      expect(checksSummaryTable[1][0]).toBe(githubActionsCheckWithJobUrl.name);
+      expect(checksSummaryTable[1][7]).toEqual({
+        data: `<a href="${githubActionsCheckWithJobUrl.details_url}" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">${githubActionsCheckWithJobUrl.id}</a>`,
+      });
+      expect(checksSummaryTable[2][0]).toBe(nonGithubActionsCheck.name);
+      expect(checksSummaryTable[2][7]).toEqual({
+        data: `<a href="${nonGithubActionsCheck.details_url}" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">${nonGithubActionsCheck.id}</a>`,
+      });
     });
 
     it("should not generate job summary when showJobSummary is false", async () => {
@@ -770,7 +950,7 @@ describe("Checks", () => {
       await checks.run();
 
       expect(setFailedMock).toHaveBeenCalledWith(
-        "Failing due to missing checks"
+        "Failing due to missing checks",
       );
     });
 
@@ -874,10 +1054,55 @@ describe("Checks", () => {
 
       expect(summaryMock.addHeading).toHaveBeenCalledWith("Checks Summary");
       expect(summaryMock.addHeading).toHaveBeenCalledWith(
-        "Commit Statuses Summary"
+        "Commit Statuses Summary",
       );
       expect(summaryMock.addTable).toHaveBeenCalledTimes(2); // Once for checks, once for statuses
       expect(summaryMock.write).toHaveBeenCalledTimes(2);
+    });
+
+    it("should render commit status check.id as a link when target_url exists", async () => {
+      const props = {
+        ...defaultProps,
+        showJobSummary: true,
+        includeStatusCommits: true,
+      };
+
+      const targetUrl = "https://ci.example.com/build/123";
+      const mockStatusCheck: ICheck = {
+        id: 2001,
+        name: "ci/with-link",
+        status: "completed",
+        conclusion: "success",
+        started_at: "2022-01-01T00:00:00Z",
+        completed_at: "2022-01-01T00:01:00Z",
+        check_suite: { id: 0 },
+        app: { id: 1234, slug: "testuser", name: "testuser" },
+        commit_status: {
+          id: 2001,
+          context: "ci/with-link",
+          target_url: targetUrl,
+          state: "success",
+          created_at: "2022-01-01T00:00:00Z",
+          updated_at: "2022-01-01T00:01:00Z",
+          creator: { login: "testuser", id: 1234 },
+        },
+      };
+
+      const checks = new Checks(props);
+
+      jest.spyOn(checks, "iterateChecks").mockResolvedValueOnce({
+        checksResult: { in_progress: false, passed: true },
+        missingChecks: [],
+        filteredChecksExcludingOwnCheck: [...mockChecks, mockStatusCheck],
+      });
+
+      await checks.run();
+
+      const commitStatusesTable = summaryMock.addTable.mock.calls[1][0];
+      expect(commitStatusesTable[1][0]).toBe("ci/with-link");
+      expect(commitStatusesTable[1][6]).toEqual({
+        data: `<a href="${targetUrl}" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">2001</a>`,
+      });
     });
 
     it("should not generate commit statuses summary when there are no status commits", async () => {
@@ -899,7 +1124,7 @@ describe("Checks", () => {
 
       expect(summaryMock.addHeading).toHaveBeenCalledWith("Checks Summary");
       expect(summaryMock.addHeading).not.toHaveBeenCalledWith(
-        "Commit Statuses Summary"
+        "Commit Statuses Summary",
       );
       expect(summaryMock.addTable).toHaveBeenCalledTimes(1); // Only checks summary
       expect(summaryMock.write).toHaveBeenCalledTimes(1);

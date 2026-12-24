@@ -5,8 +5,13 @@
   "action_type": "node",
   "upstream": {
     "repository": "wechuli/allcheckspassed",
-    "synced_tag": "v2.3.0",
-    "synced_commit": "1d00cf0c34c4b0805db8866d8913f22e7125301e",
+    "synced_tag": "v2.6.0",
+    "synced_commit": "1e77c91db5ec91faa94bf441f91b91327d269ab0",
     "archived": false
+  },
+  "build": {
+    "package_manager": "npm@11.19.1",
+    "node_version": "24",
+    "script": "all"
   }
 }
