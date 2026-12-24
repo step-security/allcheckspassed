@@ -1,7 +1,7 @@
 {
   "name": "@step-security/allcheckspassed",
   "description": "GitHub Action to wait and confirm that all checks reported on a commit have passed",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "author": "step-security",
   "publisher": "step-security",
   "private": true,
@@ -67,7 +67,7 @@
       ]
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!(@actions|@octokit|before-after-hook|universal-user-agent|yaml)/)"
+      "node_modules/(?!(@actions|@octokit|before-after-hook|universal-user-agent|yaml|content-type)/)"
     ],
     "coverageReporters": [
       "json-summary",

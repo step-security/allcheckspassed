@@ -21,7 +21,7 @@ Characteristics:
 
 - Does not look at workflow runs or check suites — it operates on the raw list of check runs on the commit.
 - Catches check runs created by any GitHub App, including ones created manually via the Checks API. This is particularly relevant for check runs created via the `GITHUB_TOKEN` from inside a GitHub Actions workflow: those check runs are attached to the GitHub Actions bot's check suite for that workflow run, and if that workflow run is cancelled or superseded, the check runs can appear "hidden" in the Actions UI. They are still returned by the Checks API and are evaluated by this action. (Note: this only applies to the GitHub Actions bot, because GitHub creates a separate check suite per workflow run for it. Any other GitHub App has exactly one check suite per commit SHA, so its check runs always live on that single suite and the "hidden" scenario does not apply.) See [community discussion #14891](https://github.com/orgs/community/discussions/14891) for background.
-- The dedup is by `(name, app_id)`. If a re-run of a GitHub Actions workflow produces check runs whose names do **not** exactly match the names from the newer run (for example, jobs in a cancelled run whose matrix template was never expanded, so the name still contains `${{ matrix.foo }}`), both the stale and the fresh check runs survive dedup and are evaluated. A stale failure can then cause this action to report a failure even though the equivalent job passed in the newer run. This is the scenario reported in [#104](https://github.com/wechuli/allcheckspassed/issues/104).
+- The dedup is by `(name, app_id)`. If a re-run of a GitHub Actions workflow produces check runs whose names do **not** exactly match the names from the newer run (for example, jobs in a cancelled run whose matrix template was never expanded, so the name still contains `${{ matrix.foo }}`), both the stale and the fresh check runs survive dedup and are evaluated. A stale failure can then cause this action to report a failure even though the equivalent job passed in the newer run.
 
 When to use this mode:
 
@@ -31,7 +31,7 @@ When to use this mode:
 
 ## Mode 2 — Workflow-run grouping (`ignore_superseded_runs: true`)
 
-This mode is opt-in and was added to address [#104](https://github.com/wechuli/allcheckspassed/issues/104) via [#105](https://github.com/wechuli/allcheckspassed/pull/105).
+This mode is opt-in.
 
 How it works:
 
@@ -43,7 +43,7 @@ How it works:
 
 Characteristics:
 
-- Removes the entire set of check runs that belong to a superseded GitHub Actions workflow run, regardless of name. This fixes the case in [#104](https://github.com/wechuli/allcheckspassed/issues/104) where stale check runs (e.g., from a cancelled run with unexpanded matrix templates, or from a previous re-run with expired artifacts) had names that did not match the new run and therefore were not removed by the `(name, app_id)` dedup.
+- Removes the entire set of check runs that belong to a superseded GitHub Actions workflow run, regardless of name. This fixes the case where stale check runs (e.g., from a cancelled run with unexpanded matrix templates, or from a previous re-run with expired artifacts) had names that did not match the new run and therefore were not removed by the `(name, app_id)` dedup.
 - The filtering only targets the GitHub Actions bot's check suites (one per workflow run). Check suites for other GitHub Apps are not affected, because each non-Actions app has exactly one check suite per commit SHA and that suite is never marked superseded. The trade-off is specifically for check runs created via the `GITHUB_TOKEN` from inside a workflow that ends up superseded — those will be filtered out along with the rest of that workflow run's checks. If you depend on such check runs surviving a superseded run, prefer Mode 1.
 - Requires the workflow to have `actions: read` permission. Without it, the call to `GET /repos/:owner/:repo/actions/runs` will fail or return an empty list, defeating the purpose of the mode.
 
@@ -63,7 +63,7 @@ jobs:
       checks: read
       actions: read # required only when ignore_superseded_runs is true
     steps:
-      - uses: wechuli/allcheckspassed@v2
+      - uses: step-security/allcheckspassed@v2
         with:
           ignore_superseded_runs: true
 ```

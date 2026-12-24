@@ -4,15 +4,6 @@
 
 This action will check that all checks have passed on a given pull request.
 
-## V2
-
-### What's Changed
-
-- Upgrade to Node24 runtime
-- On GitHub.com, the action can identify its own check via the `job.check_run_id` context and does not require `contents: read`.
-- On GitHub Enterprise Server (GHES), `job.check_run_id` may not be available depending on server version. In that case, the action falls back to reading the workflow file and requires `contents: read`.
-- Support for [commit statuses](https://docs.github.com/en/rest/commits/statuses?apiVersion=2022-11-28#about-commit-statuses) is implemented in V2 and is disabled by default for backwards compatibility. Enable it with `include_status_commits: true`.
-
 ## Basic usage
 
 The action works well with the `pull_request` or `pull_request_target` events. You can use it to confirm that all checks (and optionally commit statuses) that run on a pull request passed.
@@ -232,7 +223,7 @@ Checks and commit statuses use different APIs and there are important nuances to
 
 ### Ignore superseded workflow runs
 
-By default, the action evaluates every check run that the Checks API returns for the commit and deduplicates by `(check name, app id)`. This means that if a GitHub Actions workflow is re-run on the same commit, stale check runs from the older run may still be evaluated when their names do not exactly match the new run (for example, matrix jobs in a cancelled run whose templates were never expanded). See [#104](https://github.com/wechuli/allcheckspassed/issues/104) for a real-world example.
+By default, the action evaluates every check run that the Checks API returns for the commit and deduplicates by `(check name, app id)`. This means that if a GitHub Actions workflow is re-run on the same commit, stale check runs from the older run may still be evaluated when their names do not exactly match the new run (for example, matrix jobs in a cancelled run whose templates were never expanded).
 
 You can opt in to filtering check runs down to the latest GitHub Actions run per workflow on the commit by setting `ignore_superseded_runs` to `true`:
 
@@ -296,28 +287,6 @@ have access to this feature.
 You want to require the check that is created to always pass in your repository rulesets or branch protection rules.
 Where possible prefer to configure repository rulesets
 to branch protection rules as they are more flexible.
-
-## Contributing
-
-Contributions are welcome. For local setup, validation expectations, and release workflow, see [./Contributing.md](./Contributing.md).
-
-## Updating the Action bundle
-
-Changes to `src/` must include the corresponding generated `dist/` changes. Use the project's pinned Node.js version
-and regenerate the bundle with:
-
-```bash
-npm ci
-rm -rf dist/
-npm run build
-npm run package
-git diff -- dist/
-git status --short -- dist/
-git add --all -- dist/
-```
-
-Commit the updated `dist/` files with your source changes. CI rebuilds the Action and verifies that the committed bundle
-is current.
 
 ## Limitations
 
